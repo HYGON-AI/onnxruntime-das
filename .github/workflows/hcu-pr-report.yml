@@ -32,14 +32,15 @@ jobs:
           mkdir -p results
           cd results
           python3 -I ../.github/scripts/hcu_summary.py --report
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@v8
         env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
           SUMMARY: ${{ steps.counts.outputs.summary }}
         with:
           script: |
-            const run = context.payload.workflow_run
             const repo = context.repo
-            const args = {...repo, run_id: run.id}
+            const args = {...repo, run_id: Number(process.env.RUN_ID)}
+            const {data: run} = await github.rest.actions.getWorkflowRun(args)
             const {data: {jobs}} = await github.rest.actions.listJobsForWorkflowRun(args)
             const job = jobs.find(j => j.name === 'HCU build and test')
             if (!job || job.conclusion === 'skipped') return
