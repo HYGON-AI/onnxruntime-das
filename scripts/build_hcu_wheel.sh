@@ -13,6 +13,7 @@ bash "$tmp/aicc.sh" --major 2.0.0 --dtk-dir /opt/dtk
 source /opt/dtk/env.sh
 wget -O "$tmp/migraphx.run" \
     "$resource/customized/migraphx/dtk-26.10-rocky/migraphx-5.4.0%2Bdas.opt1.dtk2610.2612211825.g8a5322-cp312-cp312-manylinux_2_28_x86_64.run"
+echo "e7a621606f7dc07969a9706733521f4488f442da250c4237ef9c9b7beddbfb77  $tmp/migraphx.run" | sha256sum -c -
 printf '\n\n' | bash "$tmp/migraphx.run"
 
 python3 -m pip install wheel cmake auditwheel 'patchelf>=0.14.5'

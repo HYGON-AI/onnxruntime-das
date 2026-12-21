@@ -12,7 +12,9 @@ permissions:
 jobs:
   report:
     if: github.event.workflow_run.event == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: hygon-build
+    container:
+      image: 10.16.1.152:5000/hcu/base/dtk:26.10-rockylinux8.6-py3.12
     steps:
       - uses: actions/checkout@v4
         with:
