@@ -1,0 +1,3 @@
+backend=@_ORT_FA_BACKEND@
+head=@ORT_FA_GIT_HEAD@
+so=@ORT_FA_SO_NAME@

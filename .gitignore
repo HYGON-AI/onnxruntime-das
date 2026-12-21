@@ -1,0 +1,20 @@
+# 忽略编译出来的库文件 (几百MB)
+*.so
+*.so.*
+
+# 忽略安装包和可执行文件
+*.run
+onnx_test_runner
+onnxruntime_perf_test
+onnxruntime_test_all
+
+# 忽略编译中间文件
+*.o
+*.a
+build/
+__pycache__/
+cmake/external/onnxruntimefile/
+cmake/deps_cache/
+
+# Claude / IDE local
+.claude/
