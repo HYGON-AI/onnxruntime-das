@@ -66,10 +66,32 @@ jobs:
           git lfs version
           git lfs install --skip-repo
       - uses: actions/checkout@v4
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          lfs: true
           persist-credentials: false
+      - name: Fetch and verify LFS archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if ! timeout 180 git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" lfs pull; then
+            echo "::warning::LFS transfer failed, trying GitHub raw downloads"
+          fi
+          sha=$(git rev-parse HEAD)
+          for file in cmake/onnxruntimefiles_v1_22_2.tar.gz cmake/external/onnxruntimefile.tar.gz; do
+            oid=$(git show "HEAD:$file" | sed -n 's/^oid sha256://p')
+            if ! echo "$oid  $file" | sha256sum --status -c -; then
+              url=$(curl -fsS --retry 2 -H "Authorization: Bearer $GH_TOKEN" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/$file?ref=$sha" |
+                python3 -c 'import json,sys; print(json.load(sys.stdin)["download_url"])')
+              curl -fsSL --retry 2 --max-time 300 "$url" -o "$file"
+            fi
+            echo "$oid  $file" | sha256sum -c -
+          done
       - name: Build and repair wheel
         run: bash scripts/build_hcu_wheel.sh
       - name: Archive final wheel
