@@ -1,0 +1,119 @@
+name: HCU CI
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+env:
+  PIP_INDEX_URL: https://mirrors.huaweicloud.com/artifactory/pypi-public/simple
+  DEVPI_URL: http://10.16.1.201:9929
+
+jobs:
+  gate:
+    if: >-
+      github.repository == 'HYGON-AI/onnxruntime-das' &&
+      (github.event_name == 'push' ||
+       (github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled') ||
+       (github.event.action == 'labeled' && github.event.label.name == 'ready hcu'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        if: github.event_name == 'pull_request'
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number})
+            if (current.state !== 'open' || current.head.sha !== pr.head.sha)
+              throw new Error('Stale PR head')
+            if (current.head.repo.full_name !== context.payload.repository.full_name) {
+              const {data} = await github.rest.repos.getCollaboratorPermissionLevel({
+                ...context.repo, username: context.actor
+              })
+              if (context.payload.action !== 'labeled' || context.payload.label.name !== 'ready hcu' ||
+                  !current.labels.some(l => l.name === 'ready hcu') ||
+                  !['admin', 'maintain', 'write'].includes(data.permission))
+                throw new Error('Maintainer approval required')
+            }
+
+  test:
+    name: HCU build and test
+    needs: gate
+    outputs:
+      tested: ${{ steps.suite.outcome == 'success' || steps.suite.outcome == 'failure' }}
+    runs-on: hygon-bw1100-1card
+    timeout-minutes: 360
+    container:
+      image: 10.16.1.152:5000/hcu/base/dtk:26.10-rockylinux8.6-py3.12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git LFS before checkout
+        run: |
+          dnf install -y git git-lfs wget
+          git lfs version
+          git lfs install --skip-repo
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          lfs: true
+          persist-credentials: false
+      - name: Build and repair wheel
+        run: bash scripts/build_hcu_wheel.sh
+      - name: Archive final wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: hcu-wheel
+          path: dist-manylinux/*.whl
+          if-no-files-found: error
+          compression-level: 0
+      - name: Install final wheel
+        run: python3 -m pip install --force-reinstall --no-deps dist-manylinux/*.whl
+      - name: Run onnxruntime_test_all
+        id: suite
+        working-directory: build/Linux/Release
+        run: |
+          source /opt/dtk/env.sh
+          ./onnxruntime_test_all --gtest_output=xml:"$GITHUB_WORKSPACE/junit.xml"
+      - name: Summarize tests
+        if: always() && steps.suite.outcome != 'skipped'
+        run: python3 .github/scripts/hcu_summary.py
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.suite.outcome != 'skipped'
+        with:
+          name: hcu-junit
+          path: junit.xml
+          if-no-files-found: error
+
+  upload:
+    needs: test
+    if: >-
+      !cancelled() && github.repository == 'HYGON-AI/onnxruntime-das' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.test.outputs.tested == 'true'
+    runs-on: hygon-build
+    container:
+      image: 10.16.1.152:5000/hcu/base/dtk:26.10-rockylinux8.6-py3.12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hcu-wheel
+          path: dist-manylinux
+      - name: Install CIUpload
+        run: python3 -m pip install ciupload -i "$DEVPI_URL/nightly/dtk2610/+simple/" --trusted-host 10.16.1.201
+      - name: CIUpload NIGHTLY
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYPI_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
+        run: |
+          set +x
+          CIUpload NIGHTLY --devpi_url "$DEVPI_URL" --dtk_version 2610 \
+            --password="${PYPI_PASSWORD:?Missing PYPI_PASSWORD}" -f dist-manylinux/*.whl --record
